@@ -44,6 +44,16 @@ interface ChatInputBarProps {
   /** L'enregistrement n'a finalement rien produit (micro muet, annulation) : retirer la note en cours d'envoi. */
   onVoiceSendFailed?: () => void;
   onTyping?: () => void;
+  /**
+   * Le membre n'a pas (encore) le droit d'écrire dans cette conversation :
+   * abonnement inactif, photo pas encore validée. Le champ se verrouille au
+   * lieu de laisser composer un message qui serait refusé à l'envoi — on ne
+   * fait pas écrire quelqu'un pour rien, et aucune photo ni note vocale n'est
+   * téléversée avant d'être rejetée.
+   */
+  disabled?: boolean;
+  /** Affiché à la place de « Écrivez votre message... » quand le champ est verrouillé. */
+  disabledReason?: string;
 }
 
 function formatRecordingTime(seconds: number): string {
@@ -52,7 +62,16 @@ function formatRecordingTime(seconds: number): string {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
-export function ChatInputBar({ onSendMessage, onSendFileAttachment, onSendVoiceMessage, onVoiceSendStart, onVoiceSendFailed, onTyping }: ChatInputBarProps) {
+export function ChatInputBar({
+  onSendMessage,
+  onSendFileAttachment,
+  onSendVoiceMessage,
+  onVoiceSendStart,
+  onVoiceSendFailed,
+  onTyping,
+  disabled = false,
+  disabledReason
+}: ChatInputBarProps) {
   const [text, setText] = useState("");
   const [showAttachmentMenu, setShowAttachmentMenu] = useState(false);
   const [pendingFile, setPendingFile] = useState<PendingFilePayload | null>(null);
@@ -403,8 +422,9 @@ export function ChatInputBar({ onSendMessage, onSendFileAttachment, onSendVoiceM
             <button
               type="button"
               onClick={() => setShowAttachmentMenu(!showAttachmentMenu)}
-              className="w-10 h-10 flex items-center justify-center text-muted-foreground hover:text-primary bg-secondary/70 hover:bg-accent-subtle rounded-full transition-colors shrink-0"
-              title="Joindre un fichier"
+              disabled={disabled}
+              className="w-10 h-10 flex items-center justify-center text-muted-foreground hover:text-primary bg-secondary/70 hover:bg-accent-subtle rounded-full transition-colors shrink-0 disabled:opacity-40 disabled:hover:text-muted-foreground disabled:hover:bg-secondary/70"
+              title={disabled ? disabledReason : "Joindre un fichier"}
             >
               <HugeIcon icon={Attachment01Icon} size={18} />
             </button>
@@ -416,10 +436,17 @@ export function ChatInputBar({ onSendMessage, onSendFileAttachment, onSendVoiceM
                 value={text}
                 onChange={handleTextChange}
                 onKeyDown={handleKeyDown}
-                placeholder={pendingFile ? `Appuyez sur Envoyer pour joindre ${pendingFile.file.name}` : "Écrivez votre message..."}
-                className="flex-1 bg-transparent border-none text-xs text-foreground placeholder:text-muted-foreground focus:outline-none resize-none max-h-28"
+                disabled={disabled}
+                placeholder={
+                  disabled
+                    ? disabledReason ?? "Tu ne peux pas écrire ici pour le moment."
+                    : pendingFile
+                      ? `Appuyez sur Envoyer pour joindre ${pendingFile.file.name}`
+                      : "Écrivez votre message..."
+                }
+                className="flex-1 bg-transparent border-none text-xs text-foreground placeholder:text-muted-foreground focus:outline-none resize-none max-h-28 disabled:cursor-not-allowed"
               />
-              <EmojiPicker onSelect={(emoji) => setText((prev) => prev + emoji)} />
+              {!disabled && <EmojiPicker onSelect={(emoji) => setText((prev) => prev + emoji)} />}
             </div>
 
             {/*
@@ -435,9 +462,9 @@ export function ChatInputBar({ onSendMessage, onSendFileAttachment, onSendVoiceM
               size="icon"
               variant="primary"
               className="h-10 w-10 rounded-full shrink-0 disabled:opacity-40"
-              title={hasContentToSend ? "Envoyer" : "Enregistrer une note vocale"}
+              title={disabled ? disabledReason : hasContentToSend ? "Envoyer" : "Enregistrer une note vocale"}
               // Pendant la conversion d'une note déjà envoyée : on peut écrire, mais pas relancer le micro.
-              disabled={!hasContentToSend && (!onSendVoiceMessage || recorder.status === "transcoding")}
+              disabled={disabled || (!hasContentToSend && (!onSendVoiceMessage || recorder.status === "transcoding"))}
               onClick={(e) => {
                 if (!hasContentToSend && onSendVoiceMessage) {
                   e.preventDefault();

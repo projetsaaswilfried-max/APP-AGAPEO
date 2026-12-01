@@ -55,19 +55,62 @@ async function getCurrentUserId(): Promise<string> {
 }
 
 /**
- * `messages_insert` combine en un seul `with check` la condition Premium ET
- * la condition "non bloqué" — Postgres renvoie le même code RLS générique
- * (42501) quelle que soit la cause. On distingue les deux ici pour ne pas
- * afficher "Passe Premium" à quelqu'un qui vient en réalité d'être bloqué.
+ * Causes de refus nommées par le déclencheur `explain_message_send_block`
+ * (migration 20261201100000). `messages_insert` réunit quatre conditions —
+ * abonnement actif, photo validée, invitation acceptée, aucun blocage — et
+ * la RLS les refusait toutes avec le même code générique (42501) : ce
+ * service devinait alors, et devinait mal, puisqu'il annonçait « Passe
+ * Premium » à des abonnés dont il ne manquait que la validation de la photo.
+ * La base tranche désormais elle-même, et dit la même chose à tous les
+ * clients — y compris l'application mobile, qui lit Supabase en direct.
  */
-async function throwSendError(conversationId: string, myId: string): Promise<never> {
+type SendBlockHint = "PREMIUM_REQUIRED" | "VERIFICATION_REQUIRED" | "CONVERSATION_BLOCKED" | "INVITATION_PENDING" | "INVITATION_DECLINED";
+
+const SEND_BLOCK_HINTS: SendBlockHint[] = [
+  "PREMIUM_REQUIRED",
+  "VERIFICATION_REQUIRED",
+  "CONVERSATION_BLOCKED",
+  "INVITATION_PENDING",
+  "INVITATION_DECLINED"
+];
+
+function sendBlockHint(error: unknown): SendBlockHint | null {
+  if (!error || typeof error !== "object" || !("hint" in error)) return null;
+  const hint = (error as { hint?: string | null }).hint;
+  return SEND_BLOCK_HINTS.find((candidate) => candidate === hint) ?? null;
+}
+
+/**
+ * Transforme le refus de la base en erreur typée, pour que l'écran de
+ * messagerie ouvre le bon panneau (offres Premium, validation de photo)
+ * plutôt que d'afficher un bandeau rouge indifférencié. Le texte affiché
+ * reste celui de la base : une seule formulation, partout.
+ */
+async function throwSendError(error: unknown, conversationId: string, myId: string): Promise<never> {
+  const message = (error as { message?: string } | null)?.message;
+
+  switch (sendBlockHint(error)) {
+    case "PREMIUM_REQUIRED":
+      throw new PremiumRequiredError(message || "Passe Premium pour envoyer des messages.");
+    case "VERIFICATION_REQUIRED":
+      throw new VerificationRequiredError(
+        message || "Ton abonnement est bien actif : il ne manque que la validation de ta photo de profil pour pouvoir écrire."
+      );
+    case "CONVERSATION_BLOCKED":
+    case "INVITATION_PENDING":
+    case "INVITATION_DECLINED":
+      throw new Error(message || "Le message n'a pas pu être envoyé.");
+  }
+
+  // Rempart si le refus vient de la RLS seule (42501 nu) : on départage à
+  // la main, dans le même ordre que le déclencheur, pour ne jamais renvoyer
+  // quelqu'un vers la page Premium alors qu'il a déjà payé.
   const supabase = createClient();
-  const { data: other } = await supabase
-    .from("conversation_participants")
-    .select("user_id")
-    .eq("conversation_id", conversationId)
-    .neq("user_id", myId)
-    .maybeSingle();
+  const [{ data: me }, { data: rights }, { data: other }] = await Promise.all([
+    supabase.from("profiles").select("photo_verification_status, is_staff").eq("id", myId).maybeSingle(),
+    supabase.from("profile_restricted").select("subscription_status").eq("id", myId).maybeSingle(),
+    supabase.from("conversation_participants").select("user_id").eq("conversation_id", conversationId).neq("user_id", myId).maybeSingle()
+  ]);
 
   if (other) {
     // `is_blocked` est SECURITY DEFINER : contourne la RLS de `blocks` (qui
@@ -77,7 +120,27 @@ async function throwSendError(conversationId: string, myId: string): Promise<nev
     if (blocked) throw new Error("Tu ne peux plus échanger avec cette personne.");
   }
 
-  throw new PremiumRequiredError("Passe Premium pour répondre à ce message.");
+  if (!me?.is_staff) {
+    if (rights?.subscription_status !== "ACTIVE") {
+      throw new PremiumRequiredError("Passe Premium pour envoyer des messages.");
+    }
+    if (me?.photo_verification_status !== "VERIFIED") {
+      throw new VerificationRequiredError(
+        "Ton abonnement est bien actif : il ne manque que la validation de ta photo de profil pour pouvoir écrire."
+      );
+    }
+  }
+
+  const { data: conversation } = await supabase.from("conversations").select("status").eq("id", conversationId).maybeSingle();
+  if (conversation && conversation.status !== "ACCEPTED") {
+    throw new Error(
+      conversation.status === "DECLINED"
+        ? "Cette invitation a été refusée : la conversation est close."
+        : "Vous pourrez échanger dès que l'invitation à discuter aura été acceptée."
+    );
+  }
+
+  throw new Error(message || "Le message n'a pas pu être envoyé. Réessaie dans un instant.");
 }
 
 async function hydrateMessages(rows: MessageRow[], recipientId: string): Promise<ChatMessage[]> {
@@ -282,7 +345,7 @@ class MessageServiceSupabase implements IMessageService {
       .select()
       .single();
 
-    if (isRlsViolation(error)) await throwSendError(conversationId, myId);
+    if (error && (isRlsViolation(error) || sendBlockHint(error))) await throwSendError(error, conversationId, myId);
     if (error || !data) throw new Error(error?.message ?? "Le message n'a pas pu être envoyé.");
     return mapMessageRow(data as MessageRow, myId);
   }
@@ -299,7 +362,7 @@ class MessageServiceSupabase implements IMessageService {
       .select()
       .single();
 
-    if (isRlsViolation(error)) await throwSendError(conversationId, myId);
+    if (error && (isRlsViolation(error) || sendBlockHint(error))) await throwSendError(error, conversationId, myId);
     if (error || !message) throw new Error(error?.message ?? "L'envoi a échoué.");
 
     await supabase.from("message_attachments").insert({
@@ -333,7 +396,7 @@ class MessageServiceSupabase implements IMessageService {
       .select()
       .single();
 
-    if (isRlsViolation(error)) await throwSendError(conversationId, myId);
+    if (error && (isRlsViolation(error) || sendBlockHint(error))) await throwSendError(error, conversationId, myId);
     if (error || !message) throw new Error(error?.message ?? "L'envoi a échoué.");
 
     await supabase.from("message_attachments").insert({

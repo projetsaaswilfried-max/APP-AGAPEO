@@ -27,7 +27,7 @@ import { BlockConfirmModal } from "@/components/features/moderation/block-confir
 import { PremiumRequiredModal } from "@/components/features/premium/premium-required-modal";
 import { VerificationRequiredModal } from "@/components/features/discover/verification-required-modal";
 import { AccessExpiredState } from "@/components/features/premium/access-expired-state";
-import { PremiumRequiredError } from "@/domain/errors";
+import { PremiumRequiredError, VerificationRequiredError } from "@/domain/errors";
 import { isProfileComplete } from "@/domain/profile-completeness";
 import { requestMatchAction, respondToMatchAction, cancelMatchAction, getMatchForConversationAction } from "@/lib/actions/match.actions";
 import type { MatchRow } from "@/lib/supabase/database.types";
@@ -421,6 +421,13 @@ function MessagesPageContent() {
 
   const runSend = async (action: () => Promise<ChatMessage>) => {
     if (!activeConvId) return;
+    // Les deux conditions que la RLS impose à l'écriture, dans l'ordre où
+    // elles se résolvent : payer, puis faire valider sa photo. Vérifiées ici
+    // pour ouvrir directement le bon panneau au lieu d'un bandeau d'erreur.
+    if (!canSendMessages) {
+      setIsPremiumRequiredOpen(true);
+      return;
+    }
     if (!canInteract) {
       setIsVerificationRequiredOpen(true);
       return;
@@ -433,6 +440,10 @@ function MessagesPageContent() {
     } catch (err) {
       if (err instanceof PremiumRequiredError) {
         setIsPremiumRequiredOpen(true);
+        return;
+      }
+      if (err instanceof VerificationRequiredError) {
+        setIsVerificationRequiredOpen(true);
         return;
       }
       setSendError(err instanceof Error ? err.message : "L'envoi a échoué.");
@@ -464,6 +475,7 @@ function MessagesPageContent() {
       setConversations((prev) => moveConversationToTop(prev, targetId, { lastMessage: newMsg, updatedAt: new Date().toISOString() }));
     } catch (err) {
       if (err instanceof PremiumRequiredError) setIsPremiumRequiredOpen(true);
+      else if (err instanceof VerificationRequiredError) setIsVerificationRequiredOpen(true);
       else {
         setSendError(err instanceof Error ? err.message : "L'envoi a échoué.");
         setTimeout(() => setSendError(null), 4000);
@@ -861,6 +873,12 @@ function MessagesPageContent() {
                       )}
 
                       <ChatInputBar
+                        disabled={!canSendMessages || !canInteract}
+                        disabledReason={
+                          !canSendMessages
+                            ? "Passe Premium pour écrire ici."
+                            : "Fais valider ta photo de profil pour pouvoir écrire."
+                        }
                         onSendMessage={handleSendMessage}
                         onSendFileAttachment={handleSendFileAttachment}
                         onSendVoiceMessage={handleSendVoiceMessage}
