@@ -8,7 +8,8 @@ import { validateImageFile, FileValidationError } from "@/lib/storage";
 import { SupportMessageBubble } from "./support-message-bubble";
 import { EmojiPicker } from "@/components/ui/emoji-picker";
 import { Button } from "@/components/ui/button";
-import { Send, LifeBuoy, CheckCircle2, Lock, Image as ImageIcon, X, AlertCircle } from "lucide-react";
+import { Send, LifeBuoy, CheckCircle2, Lock, Image as ImageIcon, X, AlertCircle, MessageCircle } from "lucide-react";
+import { buildSupportWhatsAppUrl, SUPPORT_WHATSAPP_DISPLAY } from "@/config/support";
 import { cn } from "@/lib/utils";
 
 interface SupportTicketThreadProps {
@@ -175,7 +176,28 @@ export function SupportTicketThread({ ticket, viewerIsStaff = false, onTicketClo
         <div ref={bottomRef} />
       </div>
 
-      {isOpen ? (
+      {/*
+        Les membres ne répondent plus ici : l'assistance passe entièrement par
+        WhatsApp (cf. src/config/support.ts). Le fil reste consultable, et il
+        doit l'être — la modération ouvre encore des dossiers elle-même pour
+        demander une explication, et la personne concernée a besoin de lire ce
+        qui lui est demandé. Seule l'équipe conserve le champ de réponse, pour
+        son inbox d'administration.
+      */}
+      {isOpen && !viewerIsStaff ? (
+        <div className="p-3 bg-card border-t border-border/60 shrink-0 flex flex-col items-center gap-2 text-center">
+          <p className="text-[11px] text-muted-foreground">Pour répondre ou poser une question, écris-nous sur WhatsApp.</p>
+          <a
+            href={buildSupportWhatsAppUrl("GENERAL")}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center justify-center gap-2 h-9 px-4 rounded-full bg-[#25D366] text-white text-xs font-semibold hover:opacity-90 transition-opacity"
+          >
+            <MessageCircle size={15} /> Écrire sur WhatsApp
+          </a>
+          <p className="text-[11px] text-muted-foreground">{SUPPORT_WHATSAPP_DISPLAY}</p>
+        </div>
+      ) : isOpen ? (
         <div className="p-3 bg-card border-t border-border/60 shrink-0 space-y-2">
           <input type="file" ref={imageInputRef} onChange={handleImageSelect} accept="image/jpeg,image/png,image/webp,image/gif" className="hidden" />
 

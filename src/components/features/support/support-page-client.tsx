@@ -8,12 +8,14 @@ import { ArrowLeft } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
- * Dossiers EXISTANTS uniquement — l'ouverture de nouveaux dossiers par les
- * membres a été retirée au profit de WhatsApp (cf. src/config/support.ts).
- * Ce bloc reste indispensable malgré tout : l'équipe ouvre encore des
- * dossiers elle-même depuis la modération (openReportConversationAction)
- * pour demander une explication, et la personne concernée doit pouvoir y
- * répondre. Ne s'affiche donc que si le membre a réellement un dossier.
+ * Dossiers EXISTANTS, en lecture seule — les membres n'ouvrent plus de
+ * dossier et n'y répondent plus : toute l'assistance passe par WhatsApp
+ * (cf. src/config/support.ts). Ce bloc reste indispensable malgré tout :
+ * l'équipe ouvre encore des dossiers elle-même depuis la modération
+ * (openReportConversationAction) pour demander une explication, et la
+ * personne concernée doit pouvoir LIRE ce qui lui est demandé — elle répond
+ * ensuite sur WhatsApp, depuis le bouton du fil. Ne s'affiche donc que si le
+ * membre a réellement un dossier.
  */
 export function SupportPageClient() {
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
